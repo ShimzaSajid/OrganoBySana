@@ -1,51 +1,33 @@
 "use client";
 
-import { CATEGORIES, PRODUCTS } from "@/lib/data";
-import type { CategorySlug } from "@/lib/types";
+import type { CatalogItem } from "@/lib/types";
 import ProductCard from "@/components/ProductCard";
 import Link from "next/link";
 import { FaArrowLeft, FaLeaf, FaStar } from "react-icons/fa";
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 
+type DbCategory = {
+  _id: string;
+  slug: string;
+  title: string;
+  blurb: string;
+};
+
 export default function CategoryPage() {
   const params = useParams() as { slug?: string };
-  const slug = (params.slug ?? "") as CategorySlug;
+  const slug = params.slug ?? "";
 
-  const category = CATEGORIES[slug as CategorySlug];
   const [isLoading, setIsLoading] = useState(true);
+  const [category, setCategory] = useState<DbCategory | null>(null);
+  const [items, setItems] = useState<CatalogItem[]>([]);
   const [sort, setSort] = useState<
     "featured" | "price-asc" | "price-desc" | "newest" | "best-rated"
   >("featured");
 
-  if (!category) return <div className="p-4 md:p-10">Category not found.</div>;
-
-  // products in this category
-  const items = PRODUCTS.filter((p) => p.category === slug);
-
-  // apply sorting
-  const itemsSorted = useMemo(() => {
-    const copy = [...items];
-    const num = (v: unknown) => (typeof v === "number" ? v : 0);
-
-    switch (sort) {
-      case "price-asc":
-        return copy.sort((a, b) => num(a.price) - num(b.price));
-      case "price-desc":
-        return copy.sort((a, b) => num(b.price) - num(a.price));
-      case "newest":
-        return copy.sort(
-          (a: any, b: any) => num(b.createdAt) - num(a.createdAt)
-        );
-      case "best-rated":
-        return copy.sort((a: any, b: any) => num(b.rating) - num(a.rating));
-      default:
-        return copy; // featured = original order
-    }
-  }, [items, sort]);
-
+  // Category banner config (keep your styling)
   const categoryConfig: Record<
-    CategorySlug,
+    string,
     { gradient: string; accent: string; badge: string; image: string }
   > = {
     "hair-care": {
@@ -80,17 +62,81 @@ export default function CategoryPage() {
     },
   };
 
-  const config = categoryConfig[slug as CategorySlug];
+  const config = categoryConfig[slug] ?? {
+    gradient: "from-brand-cream to-brand-cream",
+    accent: "text-brand-green",
+    badge: "bg-brand-cream text-brand-green",
+    image: encodeURI("/images/default-banner.png"),
+  };
 
+  // Sorting
+  const itemsSorted = useMemo(() => {
+    const copy = [...items];
+    const num = (v: unknown) => (typeof v === "number" ? v : 0);
+
+    switch (sort) {
+      case "price-asc":
+        return copy.sort((a, b) => num(a.price) - num(b.price));
+      case "price-desc":
+        return copy.sort((a, b) => num(b.price) - num(a.price));
+      case "newest":
+        // createdAt from Mongo is usually a string; your UI sorting won't be perfect here unless you convert to Date.
+        // Keeping your same logic:
+        return copy.sort((a: any, b: any) => num(b.createdAt) - num(a.createdAt));
+      case "best-rated":
+        return copy.sort((a: any, b: any) => num(b.rating) - num(a.rating));
+      default:
+        return copy;
+    }
+  }, [items, sort]);
+
+  // Load category + products from backend
   useEffect(() => {
-    const timer = setTimeout(() => setIsLoading(false), 500);
-    return () => clearTimeout(timer);
-  }, []);
+    let cancelled = false;
 
+    async function load() {
+      if (!slug) return;
+
+      setIsLoading(true);
+      try {
+        // 1) Load categories, find current one by slug
+        const catRes = await fetch("/api/categories", { cache: "no-store" });
+        const catJson = await catRes.json();
+        const cats: DbCategory[] = catRes.ok && Array.isArray(catJson) ? catJson : [];
+        const found = cats.find((c) => c.slug === slug) ?? null;
+
+        // 2) Load products by category slug
+        const prodRes = await fetch(`/api/products?category=${encodeURIComponent(slug)}`, {
+          cache: "no-store",
+        });
+        const prodJson = await prodRes.json();
+        const prods: CatalogItem[] =
+          prodRes.ok && Array.isArray(prodJson) ? (prodJson as CatalogItem[]) : [];
+
+        if (!cancelled) {
+          setCategory(found);
+          setItems(prods);
+        }
+      } catch {
+        if (!cancelled) {
+          setCategory(null);
+          setItems([]);
+        }
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    }
+
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [slug]);
+
+  // If loading, show loader (but we must guard category usage)
   if (isLoading) {
     return (
       <div className="min-h-screen bg-brand-cream flex items-center justify-center p-4">
-        {/* loading UI unchanged */}
         <div className="text-center">
           <div className="relative mb-6">
             <div className="w-16 h-16 md:w-20 md:h-20 bg-brand-green rounded-full flex items-center justify-center mx-auto mb-4 animate-pulse">
@@ -100,22 +146,19 @@ export default function CategoryPage() {
             <div className="absolute -bottom-2 -left-2 text-2xl animate-bounce delay-300">✨</div>
           </div>
           <h3 className="text-2xl md:text-3xl font-bold text-brand-green mb-4 animate-pulse">
-            Loading {category.title}
+            Loading...
           </h3>
           <div className="w-48 md:w-64 h-2 bg-gray-200 rounded-full mx-auto mb-6 overflow-hidden">
             <div className="h-full bg-brand-green rounded-full animate-progress" />
           </div>
-          <p className="text-gray-600 text-sm md:text-base max-w-md mx-auto">
-            Preparing our handpicked natural {category.title.toLowerCase()} collection for you...
-          </p>
-          <div className="flex justify-center space-x-1 mt-4">
-            <div className="w-2 h-2 bg-brand-green rounded-full animate-bounce" />
-            <div className="w-2 h-2 bg-brand-green rounded-full animate-bounce delay-100" />
-            <div className="w-2 h-2 bg-brand-green rounded-full animate-bounce delay-200" />
-          </div>
         </div>
       </div>
     );
+  }
+
+  // After loading: if category not found in DB, show not found
+  if (!category) {
+    return <div className="p-4 md:p-10">Category not found.</div>;
   }
 
   return (
@@ -186,7 +229,9 @@ export default function CategoryPage() {
             </div>
 
             <div className="flex items-center gap-2 mt-2 md:mt-0">
-              <span className="text-black font-medium text-xs sm:text-sm whitespace-nowrap">Sort by:</span>
+              <span className="text-black font-medium text-xs sm:text-sm whitespace-nowrap">
+                Sort by:
+              </span>
               <div className="relative w-32 sm:w-40">
                 <select
                   value={sort}
@@ -209,15 +254,25 @@ export default function CategoryPage() {
                   <option value="best-rated">Best Rated</option>
                 </select>
                 <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-1 text-gray-700">
-                  <svg className="h-3 w-3 sm:h-4 sm:w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+                  <svg
+                    className="h-3 w-3 sm:h-4 sm:w-4"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2"
+                      d="M19 9l-7 7-7-7"
+                    />
                   </svg>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Product Grid (uses itemsSorted) */}
+          {/* Product Grid */}
           {itemsSorted.length > 0 ? (
             <div className="grid grid-cols-2 min-[480px]:grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5 md:gap-6 lg:gap-8">
               {itemsSorted.map((product, index) => (
@@ -237,7 +292,8 @@ export default function CategoryPage() {
                 Exciting Products Coming Soon!
               </h3>
               <p className="text-gray-700 mb-6 md:mb-8 text-sm sm:text-base md:text-lg max-w-2xl mx-auto">
-                We're carefully preparing amazing {category.title.toLowerCase()} products that will exceed your expectations.
+                We're carefully preparing amazing {category.title.toLowerCase()} products
+                that will exceed your expectations.
               </p>
               <Link
                 href="/"
@@ -254,7 +310,8 @@ export default function CategoryPage() {
               Need Personalized Advice?
             </h3>
             <p className="text-gray-700 mb-6 md:mb-8 max-w-2xl mx-auto text-sm sm:text-base md:text-lg leading-relaxed">
-              Our natural care experts are here to help you choose the perfect products for your unique needs and lifestyle.
+              Our natural care experts are here to help you choose the perfect products for
+              your unique needs and lifestyle.
             </p>
             <div className="flex flex-col sm:flex-row gap-3 md:gap-4 justify-center">
               <Link

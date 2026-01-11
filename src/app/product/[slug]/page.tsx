@@ -3,15 +3,27 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { PRODUCTS } from "@/lib/data";
 import type { CatalogItem, ProductBundle } from "@/lib/types";
 import { isSingle, isKit, resolveKit, kitIngredientsByProduct } from "@/lib/catalog";
 import { useCart } from "@/lib/cart";
 import { useMemo, useRef, useState, useEffect } from "react";
 import { flyToCart } from "@/lib/flyToCart";
 import {
-  FaStar, FaStarHalfAlt, FaCheck, FaSeedling, FaLeaf, FaSpa, FaShieldAlt, FaHeart,
-  FaChevronLeft, FaChevronRight, FaExpand, FaTruck, FaLock, FaExclamationTriangle, FaTimes
+  FaStar,
+  FaStarHalfAlt,
+  FaCheck,
+  FaSeedling,
+  FaLeaf,
+  FaSpa,
+  FaShieldAlt,
+  FaHeart,
+  FaChevronLeft,
+  FaChevronRight,
+  FaExpand,
+  FaTruck,
+  FaLock,
+  FaExclamationTriangle,
+  FaTimes,
 } from "react-icons/fa";
 
 /* ---------- small helpers ---------- */
@@ -20,24 +32,73 @@ function pctOff(price: number, compareAt?: number) {
   return Math.round(((compareAt - price) / compareAt) * 100);
 }
 
-/* ---------- PARENT: handles loading + not found (NO conditional hooks) ---------- */
+/* ---------- PARENT: fetches product + related ---------- */
 export default function ProductPage() {
   const { slug } = useParams<{ slug: string }>();
 
-  // Loading gate – this hook is ALWAYS called in this component
+  const [product, setProduct] = useState<CatalogItem | null>(null);
+  const [related, setRelated] = useState<CatalogItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+
+  // 1) Fetch product by slug
   useEffect(() => {
-    const t = setTimeout(() => setIsLoading(false), 500);
-    return () => clearTimeout(t);
+    let cancelled = false;
+
+    async function load() {
+      setIsLoading(true);
+      setProduct(null);
+      setRelated([]);
+
+      try {
+        const res = await fetch(`/api/products/by-slug/${slug}`, { cache: "no-store" });
+        if (cancelled) return;
+
+        if (res.ok) {
+          const data = (await res.json()) as CatalogItem;
+          setProduct(data);
+        } else {
+          setProduct(null);
+        }
+      } catch {
+        if (!cancelled) setProduct(null);
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    }
+
+    if (slug) load();
+    return () => {
+      cancelled = true;
+    };
   }, [slug]);
 
-  // Find product – memoized (always called)
-  const product = useMemo(
-    () => PRODUCTS.find((p) => p.slug === slug) as CatalogItem | undefined,
-    [slug]
-  );
+  // 2) Fetch related products by category (after product loads)
+  useEffect(() => {
+    let cancelled = false;
 
-  // Render THREE stable branches (no hooks below this line)
+    async function loadRelated() {
+      if (!product?.category) return;
+
+      try {
+        const res = await fetch(`/api/products?category=${product.category}`, { cache: "no-store" });
+        if (!res.ok) return;
+
+        const list = (await res.json()) as CatalogItem[];
+        if (cancelled) return;
+
+        setRelated(list.filter((p) => p.slug !== product.slug).slice(0, 3));
+      } catch {
+        // ignore related failures
+      }
+    }
+
+    loadRelated();
+    return () => {
+      cancelled = true;
+    };
+  }, [product]);
+
+  // Render stable branches (no hooks below this line)
   if (isLoading) {
     return (
       <div className="min-h-screen bg-brand-cream flex items-center justify-center p-4">
@@ -50,7 +111,7 @@ export default function ProductPage() {
             <div className="absolute -bottom-2 -left-2 text-2xl animate-bounce delay-300">✨</div>
           </div>
           <h3 className="text-2xl md:text-3xl font-bold text-brand-green mb-4 animate-pulse">
-            {product?.name ? `Loading ${product.name}` : "Loading product"}
+            Loading product
           </h3>
           <div className="w-48 md:w-64 h-2 bg-gray-200 rounded-full mx-auto mb-6 overflow-hidden">
             <div className="h-full bg-brand-green rounded-full animate-progress" />
@@ -79,21 +140,21 @@ export default function ProductPage() {
     );
   }
 
-  // All heavy hooks/UI live in the child; parent’s hooks never change order.
-  return <ProductDetails product={product} />;
+  return <ProductDetails product={product} related={related} />;
 }
 
-/* ---------- CHILD: all product UI + hooks (NO early returns) ---------- */
-function ProductDetails({ product }: { product: CatalogItem }) {
+/* ---------- CHILD: all product UI + hooks ---------- */
+function ProductDetails({ product, related }: { product: CatalogItem; related: CatalogItem[] }) {
   const { addItem, open } = useCart();
   const imgWrapRef = useRef<HTMLDivElement>(null);
+
   const [isVisible, setIsVisible] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [isZoomed, setIsZoomed] = useState(false);
 
-  useEffect(() => { setIsVisible(true); }, []);
-
-  const single = isSingle(product);
+  useEffect(() => {
+    setIsVisible(true);
+  }, []);
 
   type Normalized = {
     gallery: { src: string; alt: string }[];
@@ -118,13 +179,31 @@ function ProductDetails({ product }: { product: CatalogItem }) {
   };
 
   const {
-    gallery, benefits, bundles, rating, reviewsCount, badges,
-    description, keyFeatures, idealFor, howToUse, ingredients,
-    category, price, compareAtPrice, name, faqs, sizeLabel, colors, allowDuplicateColors
+    gallery,
+    benefits,
+    bundles,
+    rating,
+    reviewsCount,
+    badges,
+    description,
+    keyFeatures,
+    idealFor,
+    howToUse,
+    ingredients,
+    category,
+    price,
+    compareAtPrice,
+    name,
+    faqs,
+    sizeLabel,
+    colors,
+    allowDuplicateColors,
   } = useMemo<Normalized>(() => {
-    const baseGallery =
-      (product?.gallery?.length ? product.gallery : [{ src: (product as any).image, alt: product!.name }])
-        .map(m => ({ src: encodeURI(m.src), alt: m.alt ?? product!.name }));
+    const baseGallery = (
+      (product as any)?.gallery?.length
+        ? (product as any).gallery
+        : [{ src: (product as any).image, alt: (product as any).name }]
+    ).map((m: any) => ({ src: encodeURI(m.src), alt: m.alt ?? (product as any).name }));
 
     if (isSingle(product)) {
       return {
@@ -150,6 +229,7 @@ function ProductDetails({ product }: { product: CatalogItem }) {
       };
     }
 
+    // kit fallback
     return {
       gallery: baseGallery,
       benefits: [],
@@ -157,15 +237,15 @@ function ProductDetails({ product }: { product: CatalogItem }) {
       rating: (product as any)?.rating ?? 4.8,
       reviewsCount: (product as any)?.reviewsCount ?? 0,
       badges: ((product as any)?.badges ?? []) as string[],
-      description: product?.description ?? "",
+      description: (product as any)?.description ?? "",
       keyFeatures: [],
       idealFor: [],
       howToUse: [],
       ingredients: [],
-      category: product?.category ?? "bundles",
+      category: (product as any)?.category ?? "bundles",
       price: (product as any)?.price ?? 0,
       compareAtPrice: (product as any)?.compareAtPrice,
-      name: product?.name ?? "Bundle",
+      name: (product as any)?.name ?? "Bundle",
       faqs: [],
       sizeLabel: undefined,
       colors: [],
@@ -185,16 +265,22 @@ function ProductDetails({ product }: { product: CatalogItem }) {
 
     const mergedBenefits = uniq(items.flatMap(({ product: p }) => p.benefits ?? [])).slice(0, 6);
     const mergedFeatures = uniq(items.flatMap(({ product: p }) => p.keyFeatures ?? [])).slice(0, 8);
-    const mergedIngredients = uniq(items.flatMap(({ product: p }) => p.ingredients ?? [])).slice(0, 40);
+    const mergedIngredients = uniq(items.flatMap(({ product: p }) => p.ingredients ?? [])).slice(
+      0,
+      40
+    );
     const mergedHowTo = items.map(({ product: p }, i) => ({
       title: p.name,
       text:
-        (p.howToUse?.[0]?.text ?? p.howToUse?.[0] ?? "Use as directed.") +
+        (p.howToUse?.[0]?.text ?? (p.howToUse?.[0] as any) ?? "Use as directed.") +
         (i < items.length - 1 ? " Then continue to the next step." : ""),
     }));
 
     const contentsSnippet = items
-      .map(({ product: p, quantity }) => `${quantity > 1 ? `x${quantity} ` : ""}${p.name}${p.sizeLabel ? ` (${p.sizeLabel})` : ""}`)
+      .map(
+        ({ product: p, quantity }) =>
+          `${quantity > 1 ? `x${quantity} ` : ""}${p.name}${p.sizeLabel ? ` (${p.sizeLabel})` : ""}`
+      )
       .slice(0, 3)
       .join(" · ");
 
@@ -226,15 +312,37 @@ function ProductDetails({ product }: { product: CatalogItem }) {
 
   const [activeImg, setActiveImg] = useState(0);
   const [qty, setQty] = useState(1);
-  const [activeTab, setActiveTab] =
-    useState<"description" | "how" | "ingredients" | "reviews" | "faqs">("description");
+  const [activeTab, setActiveTab] = useState<"description" | "how" | "ingredients" | "reviews" | "faqs">(
+    "description"
+  );
+
+  // ✅ important: if bundles change (new product), reset active bundle safely
   const [activeBundle, setActiveBundle] = useState<ProductBundle | null>(bundles[0] ?? null);
+  useEffect(() => {
+    setActiveBundle(bundles[0] ?? null);
+  }, [product?.slug, bundles]);
 
   // SINGLE: multi-select colors
   const colorRequired = isSingle(product) && colors.length > 0;
-  const requiredCount = colorRequired ? (activeBundle?.quantity ?? 1) : 0;
+  const requiredCount = colorRequired ? activeBundle?.quantity ?? 1 : 0;
   const [selectedColors, setSelectedColors] = useState<string[]>([]);
   const [colorError, setColorError] = useState<string | null>(null);
+
+  // KIT: per-item color selections
+  const [kitColorChoices, setKitColorChoices] = useState<Record<string, string[]>>({});
+  const [kitColorErrors, setKitColorErrors] = useState<Record<string, boolean>>({});
+
+  // ✅ reset selections when product changes (fixes “Cannot access setKitColorErrors before initialization”)
+  useEffect(() => {
+    setKitColorChoices({});
+    setKitColorErrors({});
+    setSelectedColors([]);
+    setColorError(null);
+    setActiveImg(0);
+    setQty(1);
+    setIsZoomed(false);
+    setImageLoaded(false);
+  }, [product?.slug]);
 
   useEffect(() => {
     if (!colorRequired) return;
@@ -249,13 +357,13 @@ function ProductDetails({ product }: { product: CatalogItem }) {
       if (selectedColors.length < requiredCount) {
         setSelectedColors((prev) => [...prev, c]);
       } else {
-        setSelectedColors((prev) => [...prev.slice(0, requiredCount - 1), c]);
+        setSelectedColors((prev) => [...prev.slice(0, Math.max(0, requiredCount - 1)), c]);
       }
     } else {
       setSelectedColors((prev) => {
         if (prev.includes(c)) return prev.filter((x) => x !== c);
         if (prev.length < requiredCount) return [...prev, c];
-        return [...prev.slice(0, requiredCount - 1), c];
+        return [...prev.slice(0, Math.max(0, requiredCount - 1)), c];
       });
     }
   };
@@ -271,9 +379,6 @@ function ProductDetails({ product }: { product: CatalogItem }) {
     return Array.from(m.entries());
   }, [selectedColors]);
 
-  // KIT: per-item color selections
-  const [kitColorChoices, setKitColorChoices] = useState<Record<string, string[]>>({});
-  const [kitColorErrors, setKitColorErrors] = useState<Record<string, boolean>>({});
   function setKitColors(productId: string, next: string[]) {
     setKitColorChoices((prev) => ({ ...prev, [productId]: next }));
     setKitColorErrors((prev) => ({ ...prev, [productId]: false }));
@@ -283,61 +388,6 @@ function ProductDetails({ product }: { product: CatalogItem }) {
   const currentPrice = activeBundle ? activeBundle.price : price;
   const currentCompareAtPrice = activeBundle ? activeBundle.compareAtPrice : compareAtPrice;
   const discount = pctOff(currentPrice, currentCompareAtPrice);
-
-  const handleAdd = () => {
-    if (colorRequired && selectedColors.length < requiredCount) {
-      const remaining = requiredCount - selectedColors.length;
-      setColorError(`Please select ${remaining} more color${remaining > 1 ? "s" : ""} to add to cart.`);
-      return;
-    }
-
-    if (isKit(product) && kitMeta) {
-      const nextErrors: Record<string, boolean> = {};
-      let hasError = false;
-      for (const { product: p, quantity } of kitMeta.items) {
-        const hasColors =
-          ("colors" in p) && Array.isArray((p as any).colors) && (p as any).colors.length > 0;
-        if (!hasColors) continue;
-        const picked = kitColorChoices[p.id] ?? [];
-        if (picked.length !== quantity) {
-          nextErrors[p.id] = true;
-          hasError = true;
-        }
-      }
-      if (hasError) {
-        setKitColorErrors(nextErrors);
-        return;
-      }
-    }
-
-    if (imgWrapRef.current) {
-      flyToCart(imgWrapRef.current, product.category, open);
-    }
-
-    const productToAdd: any = {
-      ...product,
-      bundle: activeBundle
-        ? {
-            quantity: activeBundle.quantity,
-            price: activeBundle.price,
-            compareAtPrice: activeBundle.compareAtPrice,
-            badge: activeBundle.badge,
-          }
-        : undefined,
-    };
-
-    if (colorRequired) {
-      productToAdd.selectedOptions = { colors: selectedColors };
-    }
-
-    if (isKit(product) && Object.keys(kitColorChoices).length) {
-      productToAdd.kitSelectedOptions = Object.fromEntries(
-        Object.entries(kitColorChoices).map(([pid, colors]) => [pid, { colors }])
-      );
-    }
-
-    addItem(productToAdd, qty);
-  };
 
   const benefitIcons = [FaSeedling, FaLeaf, FaSpa, FaShieldAlt, FaHeart];
 
@@ -349,7 +399,77 @@ function ProductDetails({ product }: { product: CatalogItem }) {
       const interval = setInterval(nextImage, 5000);
       return () => clearInterval(interval);
     }
-  }, [gallery.length]);
+  }, [gallery.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleAdd = () => {
+    // single validations
+    if (colorRequired && selectedColors.length < requiredCount) {
+      const remaining = requiredCount - selectedColors.length;
+      setColorError(`Please select ${remaining} more color${remaining > 1 ? "s" : ""} to add to cart.`);
+      return;
+    }
+
+    // kit validations
+    if (isKit(product) && kitMeta) {
+      const nextErrors: Record<string, boolean> = {};
+      let hasError = false;
+
+      for (const { product: p, quantity } of kitMeta.items) {
+        const hasColors = Array.isArray((p as any).colors) && (p as any).colors.length > 0;
+        if (!hasColors) continue;
+
+        const picked = kitColorChoices[p.id] ?? [];
+        if (picked.length !== quantity) {
+          nextErrors[p.id] = true;
+          hasError = true;
+        }
+      }
+
+      if (hasError) {
+        setKitColorErrors(nextErrors);
+        return;
+      }
+    }
+
+    if (imgWrapRef.current) {
+      flyToCart(imgWrapRef.current, (product as any).category, open);
+    }
+
+    const productToAdd: any = {
+      ...product,
+      bundle: isSingle(product) && activeBundle
+        ? {
+            quantity: activeBundle.quantity,
+            price: activeBundle.price,
+            compareAtPrice: activeBundle.compareAtPrice,
+            badge: activeBundle.badge,
+          }
+        : undefined,
+    };
+
+    // single selections
+    if (colorRequired) {
+      productToAdd.selectedOptions = { colors: selectedColors };
+    }
+
+    // kit selections + child meta (so CartDrawer doesn't need PRODUCTS)
+    if (isKit(product) && kitMeta) {
+      if (Object.keys(kitColorChoices).length) {
+        productToAdd.kitSelectedOptions = Object.fromEntries(
+          Object.entries(kitColorChoices).map(([pid, cols]) => [pid, { colors: cols }])
+        );
+      }
+
+      productToAdd.kitChildrenMeta = kitMeta.items.map(({ product: p }) => ({
+        id: p.id,
+        name: p.name,
+        sizeLabel: (p as any).sizeLabel,
+        colors: Array.isArray((p as any).colors) ? (p as any).colors : [],
+      }));
+    }
+
+    addItem(productToAdd, qty);
+  };
 
   return (
     <main className="bg-brand-cream min-h-screen">
@@ -357,10 +477,19 @@ function ProductDetails({ product }: { product: CatalogItem }) {
       <section className="pt-7 pb-10 px-4 bg-gradient-to-b from-white to-brand-cream relative overflow-hidden">
         <div className="container mx-auto">
           {/* Breadcrumb */}
-          <div className={`mb-6 text-black transition-all duration-500 ${isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"}`}>
-            <Link href="/" className="text-black hover:text-brand-gold transition duration-300">Home</Link>
+          <div
+            className={`mb-6 text-black transition-all duration-500 ${
+              isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"
+            }`}
+          >
+            <Link href="/" className="text-black hover:text-brand-gold transition duration-300">
+              Home
+            </Link>
             <span className="mx-2 text-brand-gold">/</span>
-            <Link href={`/category/${category}`} className="text-black hover:text-brand-gold transition duration-300 capitalize">
+            <Link
+              href={`/category/${category}`}
+              className="text-black hover:text-brand-gold transition duration-300 capitalize"
+            >
               {category.replace(/-/g, " ")}
             </Link>
             <span className="mx-2 text-brand-gold">/</span>
@@ -373,7 +502,9 @@ function ProductDetails({ product }: { product: CatalogItem }) {
               {/* Main slider */}
               <div
                 ref={imgWrapRef}
-                className={`relative transition-all duration-700 overflow-hidden group ${isVisible ? "opacity-100 translate-x-0" : "opacity-0 -translate-x-8"}`}
+                className={`relative transition-all duration-700 overflow-hidden group ${
+                  isVisible ? "opacity-100 translate-x-0" : "opacity-0 -translate-x-8"
+                }`}
               >
                 {badges[0] && (
                   <div className="absolute top-4 right-4 bg-brand-gold text-white px-4 py-2 rounded-full text-sm font-bold z-20 animate-pulse shadow-lg">
@@ -388,6 +519,7 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                       onClick={prevImage}
                       className="absolute left-4 top-1/2 transform -translate-y-1/2 w-12 h-12 bg-white/90 hover:bg-white text-brand-green rounded-full flex items-center justify-center transition-all duration-300 opacity-0 group-hover:opacity-100 z-10 shadow-xl hover:scale-110 border border-gray-100"
                       aria-label="Previous image"
+                      type="button"
                     >
                       <FaChevronLeft className="react-icons" />
                     </button>
@@ -395,6 +527,7 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                       onClick={nextImage}
                       className="absolute right-4 top-1/2 transform -translate-y-1/2 w-12 h-12 bg-white/90 hover:bg-white text-brand-green rounded-full flex items-center justify-center transition-all duration-300 opacity-0 group-hover:opacity-100 z-10 shadow-xl hover:scale-110 border border-gray-100"
                       aria-label="Next image"
+                      type="button"
                     >
                       <FaChevronRight className="react-icons" />
                     </button>
@@ -403,9 +536,10 @@ function ProductDetails({ product }: { product: CatalogItem }) {
 
                 {/* Zoom */}
                 <button
-                  onClick={() => setIsZoomed(!isZoomed)}
+                  onClick={() => setIsZoomed((z) => !z)}
                   className="absolute top-4 left-4 w-12 h-12 bg-white/90 hover:bg-white text-brand-green rounded-full flex items-center justify-center transition-all duration-300 opacity-0 group-hover:opacity-100 z-10 shadow-xl hover:scale-110 border border-gray-100"
                   aria-label="Zoom image"
+                  type="button"
                 >
                   <FaExpand className="react-icons text-sm" />
                 </button>
@@ -424,10 +558,12 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                     alt={gallery[activeImg].alt ?? name}
                     width={900}
                     height={900}
-                    className={`w-full h-[500px] object-contain transition-all duration-500 cursor-zoom-in ${imageLoaded ? "scale-100 opacity-100" : "scale-105 opacity-0"} ${isZoomed ? "scale-150" : ""}`}
+                    className={`w-full h-[500px] object-contain transition-all duration-500 cursor-zoom-in ${
+                      imageLoaded ? "scale-100 opacity-100" : "scale-105 opacity-0"
+                    } ${isZoomed ? "scale-150" : ""}`}
                     priority
-                    onLoad={() => setImageLoaded(true)}
-                    onClick={() => setIsZoomed(!isZoomed)}
+                    onLoadingComplete={() => setImageLoaded(true)}
+                    onClick={() => setIsZoomed((z) => !z)}
                   />
                 </div>
 
@@ -454,6 +590,7 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                         }}
                         className="absolute left-0 top-1/2 transform -translate-y-1/2 w-8 h-8 bg-white/90 hover:bg-white text-brand-green rounded-full flex items-center justify-center transition-all duration-300 z-10 shadow-lg hover:scale-110 -ml-4 border border-gray-200"
                         aria-label="Scroll thumbnails left"
+                        type="button"
                       >
                         <FaChevronLeft className="react-icons text-xs" />
                       </button>
@@ -464,6 +601,7 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                         }}
                         className="absolute right-0 top-1/2 transform -translate-y-1/2 w-8 h-8 bg-white/90 hover:bg-white text-brand-green rounded-full flex items-center justify-center transition-all duration-300 z-10 shadow-lg hover:scale-110 -mr-4 border border-gray-200"
                         aria-label="Scroll thumbnails right"
+                        type="button"
                       >
                         <FaChevronRight className="react-icons text-xs" />
                       </button>
@@ -479,8 +617,11 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                       <button
                         key={m.src + i}
                         onClick={() => setActiveImg(i)}
-                        className={`relative overflow-hidden transition-all duration-300 transform hover:scale-105 snap-start flex-shrink-0 group ${i === activeImg ? "scale-105 shadow-lg ring-2 ring-brand-gold" : "hover:shadow-md"}`}
+                        className={`relative overflow-hidden transition-all duration-300 transform hover:scale-105 snap-start flex-shrink-0 group ${
+                          i === activeImg ? "scale-105 shadow-lg ring-2 ring-brand-gold" : "hover:shadow-md"
+                        }`}
                         aria-pressed={i === activeImg}
+                        type="button"
                       >
                         <Image
                           src={m.src}
@@ -502,8 +643,11 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                     <button
                       key={i}
                       onClick={() => setActiveImg(i)}
-                      className={`w-2 h-2 rounded-full transition-all duration-300 ${i === activeImg ? "bg-brand-gold scale-125" : "bg-gray-300 hover:bg-gray-400"}`}
+                      className={`w-2 h-2 rounded-full transition-all duration-300 ${
+                        i === activeImg ? "bg-brand-gold scale-125" : "bg-gray-300 hover:bg-gray-400"
+                      }`}
                       aria-label={`Go to image ${i + 1}`}
+                      type="button"
                     />
                   ))}
                 </div>
@@ -511,11 +655,19 @@ function ProductDetails({ product }: { product: CatalogItem }) {
             </div>
 
             {/* Product Info */}
-            <div className={`space-y-6 transition-all duration-700 delay-200 ${isVisible ? "opacity-100 translate-x-0" : "opacity-0 translate-x-8"}`}>
+            <div
+              className={`space-y-6 transition-all duration-700 delay-200 ${
+                isVisible ? "opacity-100 translate-x-0" : "opacity-0 translate-x-8"
+              }`}
+            >
               <header>
                 <h1 className="text-4xl md:text-5xl font-bold text-brand-green animate-fade-in-up">
                   {name}
-                  {sizeLabel && <span className="ml-3 align-middle text-base font-normal text-gray-600">({sizeLabel})</span>}
+                  {sizeLabel && (
+                    <span className="ml-3 align-middle text-base font-normal text-gray-600">
+                      ({sizeLabel})
+                    </span>
+                  )}
                 </h1>
 
                 {isKit(product) && kitMeta && (
@@ -526,16 +678,27 @@ function ProductDetails({ product }: { product: CatalogItem }) {
 
                 <div className="flex items-center mt-4 gap-3 flex-wrap animate-fade-in-up delay-300">
                   <div className="text-yellow-800 flex gap-1">
-                    <FaStar /><FaStar /><FaStar /><FaStar /><FaStarHalfAlt />
+                    <FaStar />
+                    <FaStar />
+                    <FaStar />
+                    <FaStar />
+                    <FaStarHalfAlt />
                   </div>
                   {reviewsCount > 0 && <span className="text-black">({reviewsCount} reviews)</span>}
                   {stock > 0 ? (
-                    <span className="bg-green-100 text-green-800 px-2 py-1 rounded-full text-sm">In Stock</span>
+                    <span className="bg-green-100 text-green-800 px-2 py-1 rounded-full text-sm">
+                      In Stock
+                    </span>
                   ) : (
-                    <span className="bg-red-100 text-red-700 px-2 py-1 rounded-full text-sm">Out of Stock</span>
+                    <span className="bg-red-100 text-red-700 px-2 py-1 rounded-full text-sm">
+                      Out of Stock
+                    </span>
                   )}
-                  {badges.slice(1).map(b => (
-                    <span key={b} className="bg-brand-beige text-black px-2 py-1 rounded-full text-xs border border-brand-gold/20">
+                  {badges.slice(1).map((b) => (
+                    <span
+                      key={b}
+                      className="bg-brand-beige text-black px-2 py-1 rounded-full text-xs border border-brand-gold/20"
+                    >
                       {b}
                     </span>
                   ))}
@@ -563,10 +726,18 @@ function ProductDetails({ product }: { product: CatalogItem }) {
 
               {/* Guarantees */}
               <div className="flex flex-wrap gap-4 mt-4">
-                <div className="flex items-center gap-2 text-sm text-green-600"><FaShieldAlt /> <span>30-Day Money Back</span></div>
-                <div className="flex items-center gap-2 text-sm text-blue-600"><FaTruck /> <span>Free Shipping Over Rs. 2000</span></div>
-                <div className="flex items-center gap-2 text-sm text-purple-600"><FaLock /> <span>Secure SSL Checkout</span></div>
-                <div className="flex items-center gap-2 text-sm text-black"><FaCheck /> <span>100% Natural Ingredients</span></div>
+                <div className="flex items-center gap-2 text-sm text-green-600">
+                  <FaShieldAlt /> <span>30-Day Money Back</span>
+                </div>
+                <div className="flex items-center gap-2 text-sm text-blue-600">
+                  <FaTruck /> <span>Free Shipping Over Rs. 2000</span>
+                </div>
+                <div className="flex items-center gap-2 text-sm text-purple-600">
+                  <FaLock /> <span>Secure SSL Checkout</span>
+                </div>
+                <div className="flex items-center gap-2 text-sm text-black">
+                  <FaCheck /> <span>100% Natural Ingredients</span>
+                </div>
               </div>
 
               {/* Benefits */}
@@ -589,13 +760,14 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                 </div>
               )}
 
-              {/* SINGLE: Color options (ONLY if this product has colors) */}
+              {/* SINGLE: Color options */}
               {colorRequired && (
                 <div className="mt-2">
                   <div className="text-sm font-semibold mb-2 flex items-center gap-2">
                     Choose Colors <span className="text-red-600">*</span>
                     <span className="text-xs text-gray-600">
-                      ({selectedColors.length}/{requiredCount}{allowDuplicateColors ? ", duplicates allowed" : ""})
+                      ({selectedColors.length}/{requiredCount}
+                      {allowDuplicateColors ? ", duplicates allowed" : ""})
                     </span>
                   </div>
 
@@ -649,22 +821,23 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                     </div>
                   )}
 
-                  {colorRequired && selectedColors.length < requiredCount && (
+                  {selectedColors.length < requiredCount && (
                     <div className="text-xs text-gray-600">
-                      Select {requiredCount - selectedColors.length} more color{(requiredCount - selectedColors.length) > 1 ? "s" : ""}.
+                      Select {requiredCount - selectedColors.length} more color
+                      {requiredCount - selectedColors.length > 1 ? "s" : ""}.
                     </div>
                   )}
                   {colorError && <div className="mt-2 text-sm text-red-600">{colorError}</div>}
                 </div>
               )}
 
-              {/* KIT: per-item color selection (ONLY for items that have colors) */}
+              {/* KIT: per-item color selection */}
               {isKit(product) && kitMeta && (
                 <div className="space-y-5">
                   {kitMeta.items.map(({ product: p, quantity }) => {
                     const pAny = p as any;
                     const hasColors = Array.isArray(pAny.colors) && pAny.colors.length > 0;
-                    if (!hasColors) return null; // e.g., Wooden Comb -> no color UI
+                    if (!hasColors) return null;
 
                     const allowDup = Boolean(pAny.allowDuplicateColors);
                     const picked = kitColorChoices[p.id] ?? [];
@@ -673,7 +846,8 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                     return (
                       <div key={p.id} className="border rounded-lg p-3 bg-brand-beige/20">
                         <div className="text-sm font-semibold text-brand-green mb-2">
-                          {p.name}: choose {quantity} {quantity === 1 ? "color" : "colors"} {allowDup ? "(duplicates allowed)" : ""}
+                          {p.name}: choose {quantity} {quantity === 1 ? "color" : "colors"}{" "}
+                          {allowDup ? "(duplicates allowed)" : ""}
                         </div>
 
                         <div className="flex flex-wrap gap-2">
@@ -684,7 +858,7 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                               className="px-3 py-1 rounded-full text-sm border border-gray-300 bg-white text-black hover:border-brand-gold"
                               onClick={() => {
                                 if (picked.length >= quantity) return;
-                                setKitColors(p.id, [...picked, c]); // push one (duplicates OK)
+                                setKitColors(p.id, [...picked, c]);
                               }}
                               title={`Add ${c}`}
                             >
@@ -735,59 +909,65 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                 </div>
               )}
 
-             {/* Bundles (singles only) */}
-{bundles.length > 0 && (
-  <div className="space-y-4">
-    <h3 className="text-xl font-bold text-brand-green">Choose Your Bundle:</h3>
+              {/* Bundles (singles only) */}
+              {isSingle(product) && bundles.length > 0 && (
+                <div className="space-y-4">
+                  <h3 className="text-xl font-bold text-brand-green">Choose Your Bundle:</h3>
 
-    <div className="grid grid-cols-3 gap-2">
-      {bundles.map((bundle, index) => {
-        const active = activeBundle?.quantity === bundle.quantity;
-        return (
-          <button
-            key={index}
-            onClick={() => { setActiveBundle(bundle); setColorError(null); }}
-            className={`relative min-w-0 w-full border-2 rounded-lg p-3 sm:p-4 text-left leading-tight
-              ${active ? "border-brand-gold bg-brand-gold text-white shadow-md"
-                       : "border-gray-200 bg-white text-black"}`}
-          >
-            {/* BADGE: force one line, make wider */}
-            {bundle.badge && (
-              <div className="absolute -top-3 left-1/2 -translate-x-1/2
+                  <div className="grid grid-cols-3 gap-2">
+                    {bundles.map((bundle, index) => {
+                      const active = activeBundle?.quantity === bundle.quantity;
+                      return (
+                        <button
+                          key={index}
+                          onClick={() => {
+                            setActiveBundle(bundle);
+                            setColorError(null);
+                          }}
+                          type="button"
+                          className={`relative min-w-0 w-full border-2 rounded-lg p-3 sm:p-4 text-left leading-tight ${
+                            active
+                              ? "border-brand-gold bg-brand-gold text-white shadow-md"
+                              : "border-gray-200 bg-white text-black"
+                          }`}
+                        >
+                          {bundle.badge && (
+                            <div
+                              className="absolute -top-3 left-1/2 -translate-x-1/2
                               px-3 py-1 rounded-full text-[11px] font-bold text-white bg-green-800
-                              whitespace-nowrap min-w-[98px] text-center">
-                {bundle.badge}
-              </div>
-            )}
+                              whitespace-nowrap min-w-[98px] text-center"
+                            >
+                              {bundle.badge}
+                            </div>
+                          )}
 
-            <div className="font-semibold text-sm sm:text-base mb-1 text-center truncate">
-              {bundle.quantity} {bundle.quantity === 1 ? "Pack" : "Packs"}
-            </div>
+                          <div className="font-semibold text-sm sm:text-base mb-1 text-center truncate">
+                            {bundle.quantity} {bundle.quantity === 1 ? "Pack" : "Packs"}
+                          </div>
 
-            <div className="space-y-0.5 text-center">
-              {/* PRICE: decreased size */}
-              <div className={`font-bold text-base sm:text-xl ${active ? "text-white" : "text-brand-green"}`}>
-                Rs. {bundle.price.toLocaleString()}
-              </div>
+                          <div className="space-y-0.5 text-center">
+                            <div className={`font-bold text-base sm:text-xl ${active ? "text-white" : "text-brand-green"}`}>
+                              Rs. {bundle.price.toLocaleString()}
+                            </div>
 
-              {bundle.compareAtPrice && bundle.compareAtPrice > bundle.price && (
-                <div className={`line-through text-[10px] sm:text-xs ${active ? "text-white/80" : "text-gray-500"}`}>
-                  Rs. {bundle.compareAtPrice.toLocaleString()}
+                            {bundle.compareAtPrice && bundle.compareAtPrice > bundle.price && (
+                              <div className={`line-through text-[10px] sm:text-xs ${active ? "text-white/80" : "text-gray-500"}`}>
+                                Rs. {bundle.compareAtPrice.toLocaleString()}
+                              </div>
+                            )}
+
+                            {bundle.savings && (
+                              <div className="text-[11px] sm:text-sm font-semibold text-red-600">
+                                {bundle.savings}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
-
-              {bundle.savings && (
-                <div className="text-[11px] sm:text-sm font-semibold text-red-600">
-                  {bundle.savings}
-                </div>
-              )}
-            </div>
-          </button>
-        );
-      })}
-    </div>
-  </div>
-)}
 
               {/* Low stock alert */}
               {stock > 0 && stock < 20 && (
@@ -800,65 +980,70 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                     </div>
                   </div>
                   <div className="w-full bg-gray-200 rounded-full h-2 mt-3">
-                    <div className="bg-red-600 h-2 rounded-full" style={{ width: `${Math.min(100, (stock / 50) * 100)}%` }} />
+                    <div
+                      className="bg-red-600 h-2 rounded-full"
+                      style={{ width: `${Math.min(100, (stock / 50) * 100)}%` }}
+                    />
                   </div>
                 </div>
               )}
 
               {/* Qty + CTA */}
-<div className="pt-2">
-  <div className="flex items-center gap-3 flex-nowrap w-full">
-    {/* Counter (fixed width; never wraps) */}
-    <div className="flex items-center gap-2 shrink-0">
-      <button
-        className="w-9 h-9 border-2 border-black bg-white text-black rounded-lg"
-        onClick={() => setQty((q) => Math.max(1, q - 1))}
-        aria-label="Decrease quantity"
-      >
-        −
-      </button>
-      <input
-        className="w-12 h-9 border-2 border-black text-center font-bold rounded-lg text-black"
-        value={qty}
-        onChange={(e) => {
-          const v = parseInt(e.target.value || "1", 10);
-          setQty(Number.isNaN(v) ? 1 : Math.max(1, v));
-        }}
-      />
-      <button
-        className="w-9 h-9 border-2 border-black bg-white text-black rounded-lg"
-        onClick={() => setQty((q) => q + 1)}
-        aria-label="Increase quantity"
-      >
-        +
-      </button>
-    </div>
+              <div className="pt-2">
+                <div className="flex items-center gap-3 flex-nowrap w-full">
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      className="w-9 h-9 border-2 border-black bg-white text-black rounded-lg"
+                      onClick={() => setQty((q) => Math.max(1, q - 1))}
+                      aria-label="Decrease quantity"
+                      type="button"
+                    >
+                      −
+                    </button>
+                    <input
+                      className="w-12 h-9 border-2 border-black text-center font-bold rounded-lg text-black"
+                      value={qty}
+                      onChange={(e) => {
+                        const v = parseInt(e.target.value || "1", 10);
+                        setQty(Number.isNaN(v) ? 1 : Math.max(1, v));
+                      }}
+                    />
+                    <button
+                      className="w-9 h-9 border-2 border-black bg-white text-black rounded-lg"
+                      onClick={() => setQty((q) => q + 1)}
+                      aria-label="Increase quantity"
+                      type="button"
+                    >
+                      +
+                    </button>
+                  </div>
 
-    {/* Add to Cart (fills remaining space, stays on the same row) */}
-<button
-  onClick={handleAdd}
-  disabled={stock <= 0}
-  className="
-    btn-primary inline-flex items-center justify-center
-    !w-auto !min-w-0 !max-w-[200px]     /* override globals */
-    sm:!max-w-none sm:flex-1
-    px-4 py-3 text-sm sm:text-base
-    whitespace-nowrap rounded-xl disabled:opacity-60
-  "
->
-  <span className="mr-2">🛒</span>
-  Add to Cart
-</button>
+                  <button
+                    onClick={handleAdd}
+                    disabled={stock <= 0}
+                    className="
+                      btn-primary inline-flex items-center justify-center
+                      !w-auto !min-w-0 !max-w-[200px]
+                      sm:!max-w-none sm:flex-1
+                      px-4 py-3 text-sm sm:text-base
+                      whitespace-nowrap rounded-xl disabled:opacity-60
+                    "
+                    type="button"
+                  >
+                    <span className="mr-2">🛒</span>
+                    Add to Cart
+                  </button>
+                </div>
 
-  </div>
-
-  <div className="mt-6">
-    <Link href={`/category/${category}`} className="text-black hover:text-brand-gold transition inline-flex items-center gap-2">
-      ← <span className="underline-offset-2 hover:underline">Back to category</span>
-    </Link>
-  </div>
-</div>
-
+                <div className="mt-6">
+                  <Link
+                    href={`/category/${category}`}
+                    className="text-black hover:text-brand-gold transition inline-flex items-center gap-2"
+                  >
+                    ← <span className="underline-offset-2 hover:underline">Back to category</span>
+                  </Link>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -869,36 +1054,57 @@ function ProductDetails({ product }: { product: CatalogItem }) {
         <div className="container mx-auto max-w-5xl">
           <div className="flex flex-wrap gap-3 mb-8 justify-center">
             <button
-              className={`border-2 border-brand-beige px-6 py-4 rounded-lg font-semibold ${activeTab === "description" ? "bg-brand-green text-white border-brand-green" : "bg-white text-black"}`}
+              className={`border-2 border-brand-beige px-6 py-4 rounded-lg font-semibold ${
+                activeTab === "description" ? "bg-brand-green text-white border-brand-green" : "bg-white text-black"
+              }`}
               onClick={() => setActiveTab("description")}
+              type="button"
             >
               Description
             </button>
+
             {displayHowTo.length > 0 && (
               <button
-                className={`border-2 border-brand-beige px-6 py-4 rounded-lg font-semibold ${activeTab === "how" ? "bg-brand-green text-white border-brand-green" : "bg-white text-black"}`}
+                className={`border-2 border-brand-beige px-6 py-4 rounded-lg font-semibold ${
+                  activeTab === "how" ? "bg-brand-green text-white border-brand-green" : "bg-white text-black"
+                }`}
                 onClick={() => setActiveTab("how")}
+                type="button"
               >
                 How to Use
               </button>
             )}
+
             {displayIngredients.length > 0 && (
               <button
-                className={`border-2 border-brand-beige px-6 py-4 rounded-lg font-semibold ${activeTab === "ingredients" ? "bg-brand-green text-white border-brand-green" : "bg-white text-black"}`}
+                className={`border-2 border-brand-beige px-6 py-4 rounded-lg font-semibold ${
+                  activeTab === "ingredients"
+                    ? "bg-brand-green text-white border-brand-green"
+                    : "bg-white text-black"
+                }`}
                 onClick={() => setActiveTab("ingredients")}
+                type="button"
               >
                 Ingredients
               </button>
             )}
+
             <button
-              className={`border-2 border-brand-beige px-6 py-4 rounded-lg font-semibold ${activeTab === "reviews" ? "bg-brand-green text-white border-brand-green" : "bg-white text-black"}`}
+              className={`border-2 border-brand-beige px-6 py-4 rounded-lg font-semibold ${
+                activeTab === "reviews" ? "bg-brand-green text-white border-brand-green" : "bg-white text-black"
+              }`}
               onClick={() => setActiveTab("reviews")}
+              type="button"
             >
               Reviews
             </button>
+
             <button
-              className={`border-2 border-brand-beige px-6 py-4 rounded-lg font-semibold ${activeTab === "faqs" ? "bg-brand-green text-white border-brand-green" : "bg-white text-black"}`}
+              className={`border-2 border-brand-beige px-6 py-4 rounded-lg font-semibold ${
+                activeTab === "faqs" ? "bg-brand-green text-white border-brand-green" : "bg-white text-black"
+              }`}
               onClick={() => setActiveTab("faqs")}
+              type="button"
             >
               FAQs
             </button>
@@ -911,7 +1117,6 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                 <h3 className="text-2xl font-bold text-brand-green mb-4">Product Description</h3>
                 <p className="text-black leading-relaxed mb-8">{description}</p>
 
-                {/* Key Features */}
                 {displayKeyFeatures.length > 0 && (
                   <div className="mb-8">
                     <h4 className="text-xl font-bold text-brand-green mb-4">Key Features:</h4>
@@ -928,7 +1133,6 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                   </div>
                 )}
 
-                {/* Ideal For */}
                 {idealFor.length > 0 && (
                   <div>
                     <h4 className="text-xl font-bold text-brand-green mb-4">Ideal For:</h4>
@@ -954,7 +1158,13 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                 <ol className="space-y-6">
                   {displayHowTo.map((s, i) => (
                     <li key={s.title + i} className="flex items-start gap-3 p-4 rounded-lg bg-brand-beige/20">
-                      <div className={`w-10 h-10 rounded-full grid place-items-center font-bold mr-2 ${i === 0 ? "bg-brand-gold text-white" : "bg-brand-beige text-black"}`}>{i + 1}</div>
+                      <div
+                        className={`w-10 h-10 rounded-full grid place-items-center font-bold mr-2 ${
+                          i === 0 ? "bg-brand-gold text-white" : "bg-brand-beige text-black"
+                        }`}
+                      >
+                        {i + 1}
+                      </div>
                       <div>
                         <h4 className="font-bold text-lg text-brand-green">{s.title}</h4>
                         <p className="text-black">{s.text}</p>
@@ -976,16 +1186,19 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                       <div key={p.name + i} className="bg-brand-beige/30 rounded-xl p-6">
                         <div className="flex items-baseline gap-2 mb-2">
                           <h4 className="text-lg font-semibold text-brand-green">
-                            {p.name}{p.sizeLabel ? ` (${p.sizeLabel})` : ""}
+                            {p.name}
+                            {p.sizeLabel ? ` (${p.sizeLabel})` : ""}
                           </h4>
                           {p.quantity > 1 && (
-                            <span className="text-xs px-2 py-0.5 rounded-full bg-brand-gold text-white">x{p.quantity}</span>
+                            <span className="text-xs px-2 py-0.5 rounded-full bg-brand-gold text-white">
+                              x{p.quantity}
+                            </span>
                           )}
                         </div>
 
                         {p.ingredients && p.ingredients.length > 0 ? (
                           <ul className="list-disc pl-6 text-black leading-relaxed">
-                            {p.ingredients.map((ing, idx) => (
+                            {p.ingredients.map((ing: string, idx: number) => (
                               <li key={ing + idx}>{ing}</li>
                             ))}
                           </ul>
@@ -998,9 +1211,7 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                 ) : (
                   displayIngredients.length > 0 && (
                     <div className="bg-brand-beige/30 rounded-xl p-6">
-                      <p className="text-black leading-relaxed text-lg">
-                        {displayIngredients.join(", ")}
-                      </p>
+                      <p className="text-black leading-relaxed text-lg">{displayIngredients.join(", ")}</p>
                     </div>
                   )
                 )}
@@ -1015,11 +1226,15 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                   <div>
                     <div className="text-4xl font-bold text-brand-green">{rating.toFixed(1)}</div>
                     <div className="text-brand-gold flex gap-1">
-                      <FaStar /><FaStar /><FaStar /><FaStar /><FaStarHalfAlt />
+                      <FaStar />
+                      <FaStar />
+                      <FaStar />
+                      <FaStar />
+                      <FaStarHalfAlt />
                     </div>
                     <div className="text-black">Based on {reviewsCount} reviews</div>
                   </div>
-                  <button className="btn-outline">
+                  <button className="btn-outline" type="button">
                     <span className="mr-2">✍️</span>Write a Review
                   </button>
                 </div>
@@ -1027,11 +1242,17 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                 <div className="review-card p-6">
                   <div className="flex justify-between items-start mb-3">
                     <div className="flex items-center gap-4">
-                      <div className="w-12 h-12 bg-brand-green rounded-full text-white grid place-items-center font-bold">A</div>
+                      <div className="w-12 h-12 bg-brand-green rounded-full text-white grid place-items-center font-bold">
+                        A
+                      </div>
                       <div>
                         <div className="font-bold text-black">A customer</div>
                         <div className="text-brand-gold text-sm flex gap-1">
-                          <FaStar /><FaStar /><FaStar /><FaStar /><FaStar />
+                          <FaStar />
+                          <FaStar />
+                          <FaStar />
+                          <FaStar />
+                          <FaStar />
                         </div>
                       </div>
                     </div>
@@ -1062,7 +1283,10 @@ function ProductDetails({ product }: { product: CatalogItem }) {
                   ) : (
                     <>
                       {[
-                        ["How soon will I see results?", "Most users notice improvements within 2–3 weeks; best results in 2–3 months."],
+                        [
+                          "How soon will I see results?",
+                          "Most users notice improvements within 2–3 weeks; best results in 2–3 months.",
+                        ],
                         ["Is it suitable for all types?", "Yes. If you have a specific condition, consult a dermatologist."],
                         ["How often should I use it?", "2–3 times per week is recommended."],
                         ["Is this product cruelty-free?", "Yes, all our products are cruelty-free and never tested on animals."],
@@ -1085,43 +1309,44 @@ function ProductDetails({ product }: { product: CatalogItem }) {
         </div>
       </section>
 
-      {/* Related products */}
+      {/* Related products (DB) */}
       <section className="py-14 px-4 bg-brand-cream">
         <div className="container mx-auto">
           <h2 className="section-title text-3xl md:text-4xl font-bold text-center text-brand-green mb-10">
             You Might Also Like
           </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {PRODUCTS.filter((p) => p.slug !== product.slug).slice(0, 3).map((p, index) => (
-              <Link
-                key={p.slug}
-                href={`/product/${p.slug}`}
-                className="feature-card transition"
-                style={{ animationDelay: `${index * 200}ms` }}
-              >
-                <div className="p-4">
-                  <Image
-                    src={encodeURI(p.image)}
-                    alt={p.name}
-                    width={500}
-                    height={400}
-                    className="w-full h-48 object-cover rounded-lg"
-                  />
-                </div>
-                <div className="p-6">
-                  <h3 className="font-bold text-lg text-brand-green mb-2">
-                    {p.name}
-                  </h3>
-                  <div className="flex justify-between items-center">
-                    <span className="text-xl font-bold text-brand-green">Rs. {p.price.toLocaleString()}</span>
-                    <span className="bg-brand-gold text-white px-3 py-1 rounded-full text-sm">
-                      View
-                    </span>
+
+          {related.length === 0 ? (
+            <div className="text-center text-gray-600">No related products found.</div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {related.map((p, index) => (
+                <Link
+                  key={p.slug}
+                  href={`/product/${p.slug}`}
+                  className="feature-card transition"
+                  style={{ animationDelay: `${index * 200}ms` }}
+                >
+                  <div className="p-4">
+                    <Image
+                      src={encodeURI((p as any).gallery?.[0]?.src ?? (p as any).image)}
+                      alt={p.name}
+                      width={500}
+                      height={400}
+                      className="w-full h-48 object-cover rounded-lg"
+                    />
                   </div>
-                </div>
-              </Link>
-            ))}
-          </div>
+                  <div className="p-6">
+                    <h3 className="font-bold text-lg text-brand-green mb-2">{p.name}</h3>
+                    <div className="flex justify-between items-center">
+                      <span className="text-xl font-bold text-brand-green">Rs. {p.price.toLocaleString()}</span>
+                      <span className="bg-brand-gold text-white px-3 py-1 rounded-full text-sm">View</span>
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
         </div>
       </section>
     </main>

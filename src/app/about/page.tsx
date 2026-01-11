@@ -125,7 +125,7 @@ export default function AboutPage() {
           className="hero-section text-brand-beige py-20 px-4 text-center mt-0 relative overflow-hidden"
           style={{
             backgroundImage:
-              "linear-gradient(rgba(42,77,42,0.7), rgba(42,77,42,0.7))), url('https://images.unsplash.com/photo-1556760544-74068565f05c?ixlib=rb-4.0.3&auto=format&fit=crop&w=1950&q=80')",
+              "linear-gradient(rgba(42,77,42,0.7), rgba(42,77,42,0.7)), url('https://images.unsplash.com/photo-1556760544-74068565f05c?ixlib=rb-4.0.3&auto=format&fit=crop&w=1950&q=80')",
             backgroundSize: "cover",
             backgroundPosition: "center",
             minHeight: "70vh",

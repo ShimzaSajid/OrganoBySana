@@ -1,6 +1,6 @@
 // src/lib/flyToCart.ts
 import { CATEGORY_ICON } from "./categoryIcons";
-import type { CategorySlug } from "./data";
+import type { CategorySlug } from "./types";
 
 // We'll need to accept the openCart function as a parameter
 export function flyToCart(

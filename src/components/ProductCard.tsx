@@ -1,39 +1,51 @@
 "use client";
+
 import Image from "next/image";
 import Link from "next/link";
 import { FaEye, FaShoppingCart } from "react-icons/fa";
-import type { CatalogItem } from "@/lib/types";        
+import type { CatalogItem } from "@/lib/types";
 import { useCart } from "@/lib/cart";
 import { flyToCart } from "@/lib/flyToCart";
 import { useRef } from "react";
 import { useRouter } from "next/navigation";
-
 
 export default function ProductCard({ product }: { product: CatalogItem }) {
   const { addItem, open } = useCart();
   const imgRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
 
-  const needsOptions = Array.isArray((product as any).colors) && (product as any).colors.length > 0;
+  const isKit = (product as any).kind === "kit";
+
+  // Only safe for singles (kits may have per-child options not visible here)
+  const needsOptions =
+    !isKit &&
+    Array.isArray((product as any).colors) &&
+    (product as any).colors.length > 0;
+
+  const imageSrc =
+    (product as any)?.gallery?.[0]?.src ??
+    (product as any)?.image ??
+    "/images/placeholder.png";
 
   const handleAdd = () => {
-    if (needsOptions) {
-      // Force selection on PDP when options are required
+    // Always go PDP for kits, and for singles requiring option selection
+    if (isKit || needsOptions) {
       router.push(`/product/${product.slug}`);
       return;
     }
 
-    if (imgRef.current) {
-      flyToCart(imgRef.current, product.category, open);
-    }
+    if (imgRef.current) flyToCart(imgRef.current, product.category, open);
     addItem(product, 1);
   };
 
   return (
     <div className="group w-full">
-      <div ref={imgRef} className="relative overflow-hidden rounded-lg md:rounded-xl bg-white shadow-sm md:shadow-md transition-all duration-300">
+      <div
+        ref={imgRef}
+        className="relative overflow-hidden rounded-lg md:rounded-xl bg-white shadow-sm md:shadow-md transition-all duration-300"
+      >
         <Image
-          src={encodeURI(product.image)}   // safer if paths have spaces
+          src={encodeURI(imageSrc)}
           alt={product.name}
           width={400}
           height={500}
@@ -54,16 +66,18 @@ export default function ProductCard({ product }: { product: CatalogItem }) {
         <h4 className="font-medium text-black text-xs sm:text-sm md:text-base mb-1 md:mb-2 text-center leading-tight line-clamp-2">
           {product.name}
         </h4>
+
         <div className="flex items-center justify-between px-1">
           <div className="w-6" />
           <span className="font-bold text-sm sm:text-base md:text-lg text-black text-center">
             Rs {product.price.toLocaleString()}
           </span>
+
           <button
             onClick={handleAdd}
             className="text-black hover:text-brand-green transition-all duration-300 transform hover:scale-110"
-            aria-label={needsOptions ? "Choose options" : "Add to cart"}
-            title={needsOptions ? "Choose color before adding" : "Add to cart"}
+            aria-label={isKit || needsOptions ? "Choose options" : "Add to cart"}
+            title={isKit ? "View bundle details" : needsOptions ? "Choose color before adding" : "Add to cart"}
           >
             <FaShoppingCart className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>

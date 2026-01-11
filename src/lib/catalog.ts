@@ -1,23 +1,34 @@
-// src/lib/catalog.ts
-import { PRODUCTS } from "@/lib/data";
+// D:\duplicate-organo\organo\src\lib\catalog.ts
 import type { CatalogItem, Product, KitProduct } from "@/lib/types";
 
 export const isKit = (p: CatalogItem): p is KitProduct => p.kind === "kit";
 export const isSingle = (p: CatalogItem): p is Product => p.kind === "single";
 
-export function getById(id: string): CatalogItem | undefined {
-  return PRODUCTS.find((p) => p.id === id);
-}
+type ResolvedKitItem = { product: Product; quantity: number };
 
-export function resolveKit(kit: KitProduct) {
-  return kit.items.map((it) => {
-    const item = getById(it.productId);
-    if (!item || !isSingle(item)) throw new Error(`Missing single product ${it.productId}`);
-    return { product: item, quantity: it.quantity };
+/**
+ * DB-friendly kit resolver:
+ * API MUST attach:
+ * kit.resolvedItems = [{ product: <single>, quantity: n }, ...]
+ */
+export function resolveKit(kit: KitProduct): ResolvedKitItem[] {
+  const resolved = (kit as unknown as { resolvedItems?: unknown }).resolvedItems;
+
+  if (!Array.isArray(resolved)) {
+    throw new Error(
+      "Kit is missing resolvedItems. Ensure your API resolves kit.items into resolvedItems."
+    );
+  }
+
+  return resolved.map((it: any) => {
+    if (!it?.product) throw new Error("resolvedItems item missing product");
+    return {
+      product: it.product as Product,
+      quantity: Number(it.quantity ?? 1),
+    };
   });
 }
 
-// optional to keep here (fine either way)
 export function kitIngredientsByProduct(kit: KitProduct) {
   return resolveKit(kit).map(({ product, quantity }) => ({
     name: product.name,

@@ -16,6 +16,14 @@ export type KitSelectedOptions = {
   };
 };
 
+/** Optional: store kit child metadata in cart so CartDrawer can render names/sizes without PRODUCTS */
+export type KitChildMeta = {
+  id: string;
+  name: string;
+  sizeLabel?: string;
+  colors?: string[];
+};
+
 export type CartLineSnapshot = {
   lineId: string;
   productId: string;
@@ -29,8 +37,10 @@ export type CartLineSnapshot = {
   unitCompareAtPrice?: number;
 
   bundle?: ProductBundle | null;
-  selectedOptions?: SelectedOptions;       // for single products
+  selectedOptions?: SelectedOptions; // for single products
   kitSelectedOptions?: KitSelectedOptions; // for kits (per-child picks)
+
+  kitChildrenMeta?: KitChildMeta[]; // ✅ NEW (DB-safe)
 
   qty: number;
   isKit?: boolean;
@@ -45,6 +55,7 @@ type CartContextType = {
       bundle?: ProductBundle;
       selectedOptions?: SelectedOptions;
       kitSelectedOptions?: KitSelectedOptions;
+      kitChildrenMeta?: KitChildMeta[]; // ✅ NEW
     },
     qty?: number
   ) => void;
@@ -67,17 +78,18 @@ function createLineId(args: {
   bundle?: ProductBundle | null;
   selectedOptions?: SelectedOptions;
   kitSelectedOptions?: KitSelectedOptions;
+  kitChildrenMeta?: KitChildMeta[];
   isKit?: boolean;
 }) {
   const pack = args.bundle?.quantity ?? 1;
 
-  // Single PDP picks
+  // Single picks
   const singleColorsArr =
     args.selectedOptions?.colors ??
     (args.selectedOptions?.color ? [args.selectedOptions.color] : []);
   const singleKey = singleColorsArr.length ? singleColorsArr.join("|") : "";
 
-  // Kit children picks (sorted by child id to keep key stable)
+  // Kit picks (sorted by child id)
   const kitKey = args.kitSelectedOptions
     ? Object.entries(args.kitSelectedOptions)
         .sort(([a], [b]) => a.localeCompare(b))
@@ -88,7 +100,16 @@ function createLineId(args: {
         .join("__")
     : "";
 
-  return `${args.productId}__${args.slug}__pack-${pack}__single-${singleKey}__kit-${kitKey}__type-${
+  // Kit meta key (optional, but keeps line ids stable if meta differs)
+  const kitMetaKey = Array.isArray(args.kitChildrenMeta)
+    ? args.kitChildrenMeta
+        .slice()
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map((c) => `${c.id}:${c.name}:${c.sizeLabel ?? ""}`)
+        .join("__")
+    : "";
+
+  return `${args.productId}__${args.slug}__pack-${pack}__single-${singleKey}__kit-${kitKey}__kitmeta-${kitMetaKey}__type-${
     args.isKit ? "kit" : "single"
   }`;
 }
@@ -127,13 +148,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       bundle?: ProductBundle;
       selectedOptions?: SelectedOptions;
       kitSelectedOptions?: KitSelectedOptions;
+      kitChildrenMeta?: KitChildMeta[];
     },
     qty = 1
   ) => {
-    const isKit = product.kind === "kit";
+    const isKit = (product as any).kind === "kit";
     const bundle = product.bundle ?? null;
 
-    // Price resolution: kits use product price; singles can be overridden by bundle price
+    // Price resolution
     const unitPrice = isKit ? product.price : bundle ? bundle.price : product.price;
     const unitCompareAtPrice = isKit
       ? product.compareAtPrice
@@ -144,20 +166,24 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       ? {
           colors:
             product.selectedOptions.colors ??
-            (product.selectedOptions.color
-              ? [product.selectedOptions.color]
-              : undefined),
-          color: product.selectedOptions.color, // keep for completeness
+            (product.selectedOptions.color ? [product.selectedOptions.color] : undefined),
+          color: product.selectedOptions.color,
         }
       : undefined;
 
     const kitSelectedOptions = product.kitSelectedOptions;
+    const kitChildrenMeta = product.kitChildrenMeta;
+
+    const imageSrc =
+      (product as any)?.gallery?.[0]?.src ??
+      (product as any)?.image ??
+      "/images/placeholder.png";
 
     const baseSnapshot = {
       productId: product.id,
       slug: product.slug,
       name: product.name,
-      image: resolveImage((product as any).image),
+      image: resolveImage(imageSrc),
       category: product.category,
       sizeLabel: (product as any).sizeLabel as string | undefined,
       unitPrice,
@@ -165,6 +191,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       bundle,
       selectedOptions,
       kitSelectedOptions,
+      kitChildrenMeta,
       isKit,
     };
 
@@ -174,6 +201,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       bundle,
       selectedOptions,
       kitSelectedOptions,
+      kitChildrenMeta,
       isKit,
     });
 
@@ -187,7 +215,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       return [...prev, { lineId, ...baseSnapshot, qty: Math.max(1, qty) }];
     });
 
-    setIsOpen(true); // open drawer on add
+    setIsOpen(true);
   };
 
   const removeItem = (lineId: string) => {
@@ -203,7 +231,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const clear = () => setItems([]);
 
   const count = useMemo(() => items.reduce((n, l) => n + l.qty, 0), [items]);
-  const subtotal = useMemo(() => items.reduce((s, l) => s + l.unitPrice * l.qty, 0), [items]);
+  const subtotal = useMemo(
+    () => items.reduce((s, l) => s + l.unitPrice * l.qty, 0),
+    [items]
+  );
 
   const open = () => setIsOpen(true);
   const close = () => setIsOpen(false);

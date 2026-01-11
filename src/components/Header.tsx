@@ -102,10 +102,6 @@ export default function Header() {
           <Link href="/about" className="nav-link group">
             About Us <span className="nav-underline" />
           </Link>
-          {/* NEW: Login */}
-          <Link href="/login" className="nav-link group">
-            Login <span className="nav-underline" />
-          </Link>
         </div>
 
         {/* Mobile Menu Button */}
@@ -200,14 +196,6 @@ export default function Header() {
               About Us <FaChevronRight className="text-sm opacity-60" />
             </Link>
 
-            {/* NEW: Login */}
-            <Link
-              href="/login"
-              className="flex items-center justify-between text-white hover:text-brand-gold transition duration-300 py-3 text-lg font-medium border-b border-brand-beige/10"
-              onClick={closeMenu}
-            >
-              Login <FaChevronRight className="text-sm opacity-60" />
-            </Link>
           </div>
         </div>
       </div>

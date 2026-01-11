@@ -74,14 +74,16 @@ export default function ConfirmationClient() {
   const [saved, setSaved] = useState<LastOrder | null>(null);
 
   // Load the last order from sessionStorage (set in Checkout)
-  useEffect(() => {
-    try {
-      const raw = sessionStorage.getItem("lastOrder");
-      if (raw) setSaved(JSON.parse(raw));
-    } catch {
-      // ignore
-    }
-  }, []);
+useEffect(() => {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = sessionStorage.getItem("lastOrder");
+    if (raw) setSaved(JSON.parse(raw));
+  } catch {
+    // ignore
+  }
+}, []);
+
 
   // Build a single-line address for the Maps query
   const addressLine = useMemo(() => {
@@ -288,7 +290,7 @@ export default function ConfirmationClient() {
                   >
                     <div className="relative flex-shrink-0">
                       <Image
-                        src={line.image}
+                        src={line.image || "/images/placeholder.png"}
                         alt={line.name}
                         width={70}
                         height={70}

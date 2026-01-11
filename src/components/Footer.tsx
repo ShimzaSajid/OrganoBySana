@@ -97,8 +97,6 @@ export default function Footer() {
 
   const accountLinks = [
     { href: "/account", label: "My Account" },
-    { href: "/login", label: "Login" },
-    { href: "/signup", label: "Sign Up" },
     { href: "/forgot-password", label: "Forgot Password" },
     { href: "/cart", label: "Cart" },
     { href: "/checkout", label: "Checkout" },
