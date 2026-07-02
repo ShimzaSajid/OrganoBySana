@@ -132,9 +132,7 @@ export default function CheckoutPage() {
 
     setSubmitting(true);
     try {
-      const orderNumber = `ORD-${Date.now()}`;
       const payload = {
-        orderNumber,
         payment: { method: "COD" as const },
         contact: {
           emailOrPhone: shipping.emailOrPhone,
@@ -182,7 +180,32 @@ export default function CheckoutPage() {
         placedAt: new Date().toISOString(),
       };
 
-      // Replace with real API later (PostEx + Payload)
+      const res = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data?.ok) {
+        setSubmitting(false);
+        if (res.status === 409) {
+          alert(
+            data?.message ||
+              "One or more items just went out of stock. Please review your cart."
+          );
+        } else {
+          alert(data?.message || "Something went wrong placing your order. Please try again.");
+        }
+        return;
+      }
+
+      const orderNumber: string = data.orderNumber;
+
+      // Keep a local copy too, purely so the confirmation page can render
+      // instantly without waiting on a refetch — the source of truth is
+      // now the order saved in the database.
       if (typeof window !== "undefined") {
         sessionStorage.setItem("lastOrder", JSON.stringify(payload));
       }

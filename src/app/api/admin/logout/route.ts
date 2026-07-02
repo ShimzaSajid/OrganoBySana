@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
+import { SESSION_COOKIE } from "@/lib/adminAuth";
 
 export async function POST() {
   const res = NextResponse.json({ ok: true }, { status: 200 });
-  res.cookies.set("admin", "0", { path: "/", maxAge: 0 });
+  res.cookies.set(SESSION_COOKIE, "", { path: "/", maxAge: 0 });
   return res;
 }

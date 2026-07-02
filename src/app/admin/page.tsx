@@ -22,6 +22,9 @@ export default function AdminHome() {
       </h1>
 
       <div style={{ display: "flex", gap: 12, marginBottom: 18 }}>
+        <Link href="/admin/orders" style={{ color: "#000" }}>
+          Orders
+        </Link>
         <Link href="/admin/products" style={{ color: "#000" }}>
           Manage Products
         </Link>

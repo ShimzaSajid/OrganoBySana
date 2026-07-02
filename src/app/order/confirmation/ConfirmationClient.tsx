@@ -72,17 +72,52 @@ export default function ConfirmationClient() {
   const trackFromQuery = q.get("track") ?? undefined;
 
   const [saved, setSaved] = useState<LastOrder | null>(null);
+  const [trackingId, setTrackingId] = useState<string | null>(null);
 
-  // Load the last order from sessionStorage (set in Checkout)
-useEffect(() => {
-  if (typeof window === "undefined") return;
-  try {
-    const raw = sessionStorage.getItem("lastOrder");
-    if (raw) setSaved(JSON.parse(raw));
-  } catch {
-    // ignore
-  }
-}, []);
+  // Show the sessionStorage snapshot immediately (instant paint), then
+  // reconcile with the authoritative order from the database — this also
+  // means refreshing this page, or opening the confirmation link again
+  // later, still works even after sessionStorage is gone.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = sessionStorage.getItem("lastOrder");
+      if (raw) setSaved(JSON.parse(raw));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!orderFromQuery) return;
+    let cancelled = false;
+
+    fetch(`/api/orders/${encodeURIComponent(orderFromQuery)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((order) => {
+        if (cancelled || !order) return;
+        setTrackingId(order.trackingId ?? null);
+        setSaved({
+          orderNumber: order.orderNumber,
+          payment: order.payment,
+          contact: order.contact,
+          shippingAddress: order.shippingAddress,
+          billingAddress: order.billingAddress,
+          discountCode: order.discountCode,
+          items: order.items,
+          totals: order.totals,
+          placedAt: order.placedAt,
+        });
+      })
+      .catch(() => {
+        // if this fails we still have the sessionStorage snapshot (or the
+        // "couldn't load" fallback below), so fail silently here
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [orderFromQuery]);
 
 
   // Build a single-line address for the Maps query
@@ -174,7 +209,7 @@ useEffect(() => {
               </div>
               <div className="bg-brand-cream rounded-xl p-4">
                 <div className="text-gray-500">Tracking ID</div>
-                <div className="font-semibold text-black">{trackFromQuery ?? "—"}</div>
+                <div className="font-semibold text-black">{trackingId ?? trackFromQuery ?? "—"}</div>
               </div>
               <div className="bg-brand-cream rounded-xl p-4">
                 <div className="text-gray-500">Placed</div>

@@ -5,11 +5,12 @@ import { Product } from "@/models/Product";
 
 type AnyObj = Record<string, any>;
 
-export async function GET(_req: Request, { params }: { params: { slug: string } }) {
+export async function GET(_req: Request, { params }: { params: Promise<{ slug: string }> }) {
   try {
     await connectDB();
 
-    const slug = String(params.slug || "").trim();
+    const { slug: rawSlug } = await params;
+    const slug = String(rawSlug || "").trim();
     if (!slug) {
       return NextResponse.json({ message: "Missing slug" }, { status: 400 });
     }

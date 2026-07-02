@@ -4,20 +4,21 @@ import { Category } from "@/models/Category";
 import mongoose from "mongoose";
 import { requireAdmin } from "@/lib/adminAuth";
 
-export async function PUT(req: Request, { params }: { params: { id: string } }) {
+export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const guard = await requireAdmin();
   if (guard) return guard;
 
   await connectDB();
+  const { id } = await params;
 
-  if (!mongoose.Types.ObjectId.isValid(params.id)) {
+  if (!mongoose.Types.ObjectId.isValid(id)) {
     return NextResponse.json({ message: "Invalid id" }, { status: 400 });
   }
 
   const body = await req.json().catch(() => ({}));
 
   const updated = await Category.findByIdAndUpdate(
-    params.id,
+    id,
     {
       ...(body.slug !== undefined ? { slug: body.slug } : {}),
       ...(body.title !== undefined ? { title: body.title } : {}),
@@ -30,17 +31,18 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
   return NextResponse.json(updated);
 }
 
-export async function DELETE(_req: Request, { params }: { params: { id: string } }) {
+export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const guard = await requireAdmin();
   if (guard) return guard;
 
   await connectDB();
+  const { id } = await params;
 
-  if (!mongoose.Types.ObjectId.isValid(params.id)) {
+  if (!mongoose.Types.ObjectId.isValid(id)) {
     return NextResponse.json({ message: "Invalid id" }, { status: 400 });
   }
 
-  const deleted = await Category.findByIdAndDelete(params.id);
+  const deleted = await Category.findByIdAndDelete(id);
   if (!deleted) return NextResponse.json({ message: "Not found" }, { status: 404 });
 
   return NextResponse.json({ ok: true });
